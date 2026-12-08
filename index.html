@@ -1,0 +1,26 @@
+reader.onload = function (ev) {
+    // TextDecoder ist viel schneller als eine manuelle For-Schleife
+    const decoder = new TextDecoder('utf-8', { fatal: false });
+    const text = decoder.decode(ev.target.result);
+    const lower = text.toLowerCase();
+    
+    // Spezifischere Marker, um False Positives zu vermeiden
+    const markers = [
+        'c2pa', 'aigc', 'bytedance', 'sora', 'midjourney',
+        'firefly', 'runway', 'dall-e', 'stable diffusion',
+        'xmpmeta', 'adobe:ns:meta' // Zusätzliche Metadaten-Marker
+    ];
+    
+    // Wortgrenzen (Regex) nutzen, damit "sora" nicht in "sorax" gefunden wird
+    const hits = markers.filter(m => new RegExp(`\\b${m}\\b`, 'i').test(lower));
+
+    if (hits.length > 0) {
+        out.className = 'msg error';
+        out.innerHTML = `⚠️ <strong>KI-Spuren in "${file.name}" entdeckt!</strong> `
+                      + `Gefundene Marker: ${hits.join(', ')} (1 Credit verbraucht).`;
+    } else {
+        out.className = 'msg ok';
+        out.innerHTML = `✅ <strong>Keine direkten KI-Metadaten in "${file.name}" gefunden.</strong> `
+                      + `(1 Credit verbraucht).`;
+    }
+};
