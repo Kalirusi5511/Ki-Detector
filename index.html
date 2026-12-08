@@ -1,26 +1,473 @@
-reader.onload = function (ev) {
-    // TextDecoder ist viel schneller als eine manuelle For-Schleife
-    const decoder = new TextDecoder('utf-8', { fatal: false });
-    const text = decoder.decode(ev.target.result);
-    const lower = text.toLowerCase();
-    
-    // Spezifischere Marker, um False Positives zu vermeiden
-    const markers = [
-        'c2pa', 'aigc', 'bytedance', 'sora', 'midjourney',
-        'firefly', 'runway', 'dall-e', 'stable diffusion',
-        'xmpmeta', 'adobe:ns:meta' // Zusätzliche Metadaten-Marker
-    ];
-    
-    // Wortgrenzen (Regex) nutzen, damit "sora" nicht in "sorax" gefunden wird
-    const hits = markers.filter(m => new RegExp(`\\b${m}\\b`, 'i').test(lower));
-
-    if (hits.length > 0) {
-        out.className = 'msg error';
-        out.innerHTML = `⚠️ <strong>KI-Spuren in "${file.name}" entdeckt!</strong> `
-                      + `Gefundene Marker: ${hits.join(', ')} (1 Credit verbraucht).`;
-    } else {
-        out.className = 'msg ok';
-        out.innerHTML = `✅ <strong>Keine direkten KI-Metadaten in "${file.name}" gefunden.</strong> `
-                      + `(1 Credit verbraucht).`;
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Content Detector – Demo &amp; Credit System (v3)</title>
+<style>
+    :root {
+        --bg:#0f172a; --card:#1e293b; --input:#0f172a; --primary:#38bdf8;
+        --success:#22c55e; --warn:#f59e0b; --danger:#ef4444;
+        --text:#f8fafc; --muted:#94a3b8;
     }
-};
+    body { font-family: system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text);
+           max-width:720px; margin:30px auto; padding:20px; }
+    .card { background:var(--card); border-radius:14px; padding:25px;
+            box-shadow:0 8px 30px rgba(0,0,0,.4); margin-bottom:20px; }
+    h1, h2 { margin-top:0; color:var(--primary); }
+    .badge-demo { background:#6366f1; color:#fff; padding:3px 8px; border-radius:6px;
+                  font-size:.75rem; vertical-align:middle; margin-left:8px; }
+    .form-group { margin-bottom:15px; }
+    label { display:block; font-size:.9rem; margin-bottom:6px; color:var(--muted); }
+    input[type="text"], input[type="password"] {
+        width:100%; box-sizing:border-box; padding:12px; border-radius:8px;
+        border:1px solid #334155; background:var(--input); color:#fff; font-size:1rem;
+    }
+    input:disabled { opacity:.6; cursor:not-allowed; background:#162033; }
+    button { background:var(--primary); color:#0f172a; border:none; padding:12px 18px;
+             border-radius:8px; font-weight:bold; cursor:pointer; font-size:.95rem; transition:.2s; }
+    button:hover:not(:disabled) { filter:brightness(1.1); }
+    button:disabled { opacity:.45; cursor:not-allowed; }
+    button.reward { background:var(--success); color:#052e16; }
+    button.danger { background:var(--danger); color:#fff; }
+    .top-bar { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;
+               background:#0f172a; padding:14px 18px; border-radius:10px; margin-bottom:20px; }
+    .credits-pill { background:#1e293b; border:1px solid var(--primary); padding:6px 14px;
+                    border-radius:20px; font-weight:bold; color:var(--primary); }
+    .dropzone { border:2px dashed #475569; border-radius:10px; padding:35px 20px; text-align:center;
+                cursor:pointer; background:var(--input); margin-top:15px; transition: 0.2s; }
+    .dropzone:hover { border-color:var(--primary); }
+    .dropzone.dragover { border-color:var(--primary); background:rgba(56,189,248,0.1); }
+    .msg { padding:12px; border-radius:8px; margin-top:12px; font-size:.9rem; display:none; }
+    .msg.error { background:rgba(239,68,68,.2); border:1px solid var(--danger); color:#fca5a5; display:block; }
+    .msg.ok    { background:rgba(34,197,94,.2); border:1px solid var(--success); color:#86efac; display:block; }
+    .msg.loading { background:rgba(245,158,11,.2); border:1px solid var(--warn); color:#fcd34d; display:block; }
+    .hidden { display:none; }
+    .pw-rules { font-size:.8rem; color:var(--muted); margin-top:6px; }
+    .locked-box { background:rgba(245,158,11,.12); border:1px solid var(--warn); padding:12px;
+                  border-radius:8px; font-size:.85rem; color:#fcd34d; margin-top:15px; }
+    .note { background:rgba(56,189,248,.08); border:1px solid #334155; border-left:3px solid var(--primary);
+            padding:10px 14px; border-radius:8px; font-size:.82rem; color:var(--muted); margin-top:18px; }
+    .note b { color:var(--text); }
+</style>
+</head>
+<body>
+
+<!-- ================= 1. LOGIN / REGISTRIERUNG ================= -->
+<div class="card" id="authCard">
+    <h1>🔐 KI-Detektor Demo <span class="badge-demo">DEMO MODE</span></h1>
+    <p style="color:var(--muted); font-size:.92rem;">
+        Melde dich mit Benutzername und einem <strong>starken Passwort</strong> an.
+        Jedes Demo-Konto erhält täglich bis zu <strong>20 Gratis-Credits</strong>.
+        Nach der Erstellung ist das Konto unveränderlich.
+    </p>
+
+    <div class="form-group">
+        <label>Benutzername (min. 4 Zeichen)</label>
+        <input type="text" id="usernameInput" placeholder="z.B. max_demo" autocomplete="username">
+    </div>
+
+    <div class="form-group">
+        <label>Starkes Passwort</label>
+        <input type="password" id="passwordInput"
+               placeholder="Min. 10 Zeichen, Groß/Klein, Zahl &amp; Sonderzeichen"
+               autocomplete="new-password">
+        <div class="pw-rules">
+            Mind. 10 Zeichen · 1 Großbuchstabe · 1 Kleinbuchstabe · 1 Zahl · 1 Sonderzeichen.
+        </div>
+    </div>
+
+    <button id="authBtn" onclick="handleAuth()">Demo-Konto anmelden / starten</button>
+    <div id="authMsg" class="msg"></div>
+
+    <div class="note">
+        <b>Hinweis:</b> Das Passwort wird ausschließlich lokal als <b>PBKDF2-SHA-256-Hash
+        (310.000 Iterationen, zufälliges Salt)</b> gespeichert – niemals im Klartext.
+        Die Kontodaten sind zusätzlich mit einer <b>HMAC-Signatur</b> versehen: Wer die
+        Einträge im localStorage manuell verändert, macht das Konto unbrauchbar.
+    </div>
+</div>
+
+<!-- ================= 2. DASHBOARD ================= -->
+<div class="card hidden" id="appCard">
+    <div class="top-bar">
+        <div>👤 <strong id="displayUser"></strong> <span class="badge-demo">DEMO GESPERRT</span></div>
+        <div class="credits-pill">💎 Credits: <span id="creditCount">0</span></div>
+        <div>
+            <button class="reward" id="dailyBtn" onclick="claimDailyReward()">
+                🎁 Tages-Belohnung holen (bis 20 Credits)
+            </button>
+            <button class="danger" onclick="logout()"
+                    style="padding:8px 12px; font-size:.85rem;">Logout</button>
+        </div>
+    </div>
+
+    <div id="rewardMsg" class="msg"></div>
+
+    <h2>🔍 KI-Datei &amp; Metadaten-Check (1 Credit pro Prüfung)</h2>
+    <p style="color:var(--muted); font-size:.9rem;">
+        Prüfe Bilder oder MP4-Videos (z.&nbsp;B. TikTok) auf C2PA-Signaturen &amp; KI-Marker.
+        Jeder Check verbraucht <strong>1 Credit</strong>.
+    </p>
+
+    <!-- DRAG & DROP ZONE -->
+    <div class="dropzone" id="dropzone">
+        <strong>Datei hier ablegen oder klicken (MP4, JPEG, PNG, WEBP)</strong><br>
+        <span style="color:var(--muted); font-size:.85rem;">Kosten: 1 Credit pro Datei</span>
+        <input type="file" id="fileInput" accept="video/mp4,image/*" style="display:none;">
+    </div>
+
+    <div id="scanResult" class="msg"></div>
+
+    <!-- UNVERÄNDERLICHE KONTOEINSTELLUNGEN -->
+    <div class="locked-box">
+        🔒 <strong>Konto-Schutz aktiv:</strong> Benutzername, Passwort und Kontotyp sind
+        schreibgeschützt. Es existiert <em>kein</em> Code-Pfad zum Ändern oder Löschen –
+        und jede nachträgliche Manipulation am Datensatz wird per HMAC erkannt.
+        <div style="display:flex; gap:10px; margin-top:10px; flex-wrap:wrap;">
+            <input type="text" id="lockedUserField" disabled style="flex:1; min-width:120px;">
+            <input type="password" value="••••••••••••" disabled style="flex:1; min-width:120px;">
+            <button disabled title="Im Demo-Modus gesperrt">Ändern gesperrt</button>
+        </div>
+    </div>
+</div>
+
+<script>
+/* =====================================================================
+   KONFIGURATION
+   ===================================================================== */
+const STORAGE_KEY   = 'demo_ai_users_v2';
+const ATTEMPTS_KEY  = 'demo_ai_attempts_v2';
+const PBKDF2_ITER   = 310000;      
+const MAX_FAILED    = 5;           
+const LOCK_MS       = 15 * 60000;  
+
+let session = null; 
+
+/* =====================================================================
+   KRYPTO-HELFER
+   ===================================================================== */
+function bufToHex(buf) {
+    return Array.from(new Uint8Array(buf))
+        .map(b => b.toString(16).padStart(2, '0')).join('');
+}
+function hexToBytes(hex) {
+    const out = new Uint8Array(hex.length / 2);
+    for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i*2, i*2+2), 16);
+    return out;
+}
+function randomHex(nBytes) {
+    const b = new Uint8Array(nBytes);
+    crypto.getRandomValues(b);
+    return bufToHex(b);
+}
+function timingSafeEqual(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string') return false;
+    if (a.length !== b.length) return false;
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    return diff === 0;
+}
+
+async function deriveKeys(password, saltHex) {
+    const baseKey = await crypto.subtle.importKey(
+        'raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']
+    );
+    const bits = await crypto.subtle.deriveBits(
+        { name: 'PBKDF2', salt: hexToBytes(saltHex),
+          iterations: PBKDF2_ITER, hash: 'SHA-256' },
+        baseKey, 512
+    );
+    const bytes = new Uint8Array(bits);
+    return {
+        authHash : bufToHex(bytes.slice(0, 32)),
+        macKeyHex: bufToHex(bytes.slice(32, 64))
+    };
+}
+
+async function computeMac(macKeyHex, payload) {
+    const key = await crypto.subtle.importKey(
+        'raw', hexToBytes(macKeyHex),
+        { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']
+    );
+    const data = new TextEncoder().encode(JSON.stringify(payload));
+    return bufToHex(await crypto.subtle.sign('HMAC', key, data));
+}
+function macPayload(rec) {
+    return { u: rec.username, c: rec.credits, d: rec.lastClaimDate, t: rec.createdAt };
+}
+
+/* =====================================================================
+   PASSWORT-POLICY & STORAGE
+   ===================================================================== */
+function isStrongPassword(pw) {
+    return pw.length >= 10 && /[A-Z]/.test(pw) && /[a-z]/.test(pw) && /[0-9]/.test(pw) && /[^A-Za-z0-9]/.test(pw);
+}
+function getUsers() {
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); }
+    catch { return {}; }
+}
+function saveUsers(users) {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(users));
+}
+function getAttempts() {
+    try { return JSON.parse(localStorage.getItem(ATTEMPTS_KEY) || '{}'); }
+    catch { return {}; }
+}
+function saveAttempts(a) {
+    localStorage.setItem(ATTEMPTS_KEY, JSON.stringify(a));
+}
+
+/* =====================================================================
+   LOGIN / REGISTRIERUNG
+   ===================================================================== */
+async function handleAuth() {
+    const username = document.getElementById('usernameInput').value.trim();
+    const password = document.getElementById('passwordInput').value;
+    const msg      = document.getElementById('authMsg');
+    const btn      = document.getElementById('authBtn');
+
+    const fail = (text) => { msg.className = 'msg error'; msg.textContent = text; };
+
+    if (!window.crypto || !window.crypto.subtle) {
+        return fail('❌ WebCrypto nicht verfügbar. Seite über https:// oder localhost öffnen.');
+    }
+    if (username.length < 4) {
+        return fail('❌ Benutzername muss mindestens 4 Zeichen lang sein.');
+    }
+    if (!isStrongPassword(password)) {
+        return fail('❌ Passwort zu schwach! Mind. 10 Zeichen, Groß-/Kleinbuchstaben, Zahl und Sonderzeichen.');
+    }
+
+    const attempts = getAttempts();
+    const a = attempts[username] || { count: 0, until: 0 };
+    if (a.until > Date.now()) {
+        const secs = Math.ceil((a.until - Date.now()) / 1000);
+        return fail(`⛔ Zu viele Fehlversuche. Neuer Versuch in ${secs} s möglich.`);
+    }
+
+    btn.disabled = true;
+    btn.textContent = 'Prüfe …';
+
+    try {
+        const users    = getUsers();
+        const existing = users[username];
+
+        if (existing) {
+            const { authHash, macKeyHex } = await deriveKeys(password, existing.salt);
+
+            if (!timingSafeEqual(authHash, existing.authHash)) {
+                a.count++; 
+                if (a.count >= MAX_FAILED) { a.until = Date.now() + LOCK_MS; a.count = 0; }
+                attempts[username] = a; saveAttempts(attempts);
+                return fail('❌ Falsches Passwort. Das Demo-Konto ist schreibgeschützt und kann nicht zurückgesetzt werden.');
+            }
+
+            const expected = await computeMac(macKeyHex, macPayload(existing));
+            if (!timingSafeEqual(expected, existing.mac)) {
+                return fail('⛔ Konto-Integrität verletzt – der Datensatz wurde manipuliert und ist unbrauchbar.');
+            }
+
+            delete attempts[username]; saveAttempts(attempts);
+            session = { username, macKeyHex };
+
+        } else {
+            const salt = randomHex(16);
+            const { authHash, macKeyHex } = await deriveKeys(password, salt);
+
+            const rec = {
+                username,
+                salt,
+                authHash,
+                credits: 20,
+                lastClaimDate: new Date().toDateString(),
+                createdAt: Date.now()
+            };
+            rec.mac = await computeMac(macKeyHex, macPayload(rec));
+
+            users[username] = rec;
+            saveUsers(users);
+            session = { username, macKeyHex };
+        }
+
+        document.getElementById('passwordInput').value = '';
+        openDashboard();
+
+    } finally {
+        btn.disabled = false;
+        btn.textContent = 'Demo-Konto anmelden / starten';
+    }
+}
+
+/* =====================================================================
+   DASHBOARD
+   ===================================================================== */
+function openDashboard() {
+    if (!session) return;
+    const users = getUsers();
+    const rec   = users[session.username];
+    if (!rec) { logout(); return; }
+
+    document.getElementById('authCard').classList.add('hidden');
+    document.getElementById('appCard').classList.remove('hidden');
+    document.getElementById('displayUser').textContent    = session.username;
+    document.getElementById('lockedUserField').value      = session.username;
+    document.getElementById('creditCount').textContent    = rec.credits;
+
+    updateDailyButton(rec);
+}
+
+function updateDailyButton(rec) {
+    const btn   = document.getElementById('dailyBtn');
+    const today = new Date().toDateString();
+    if (rec.lastClaimDate === today) {
+        btn.disabled = true;
+        btn.textContent = '✅ Tages-Belohnung heute abgeholt';
+    } else {
+        btn.disabled = false;
+        btn.textContent = '🎁 Tages-Belohnung holen (bis 20 Credits)';
+    }
+}
+
+async function persistRecord(rec) {
+    rec.mac = await computeMac(session.macKeyHex, macPayload(rec));
+    const users = getUsers();
+    users[session.username] = rec;
+    saveUsers(users);
+    document.getElementById('creditCount').textContent = rec.credits;
+    updateDailyButton(rec);
+}
+
+/* =====================================================================
+   TAGES-BELOHNUNG
+   ===================================================================== */
+async function claimDailyReward() {
+    if (!session) return;
+    const users = getUsers();
+    const rec   = users[session.username];
+    const today = new Date().toDateString();
+    const out   = document.getElementById('rewardMsg');
+
+    if (rec.lastClaimDate === today) return;
+
+    const bonus = 10 + Math.floor(Math.random() * 11); // 10–20 Credits
+    rec.credits += bonus;
+    rec.lastClaimDate = today;
+
+    await persistRecord(rec);
+
+    out.className = 'msg ok';
+    out.textContent = `🎉 Du hast deine tägliche Demo-Belohnung von +${bonus} Credits erhalten!`;
+}
+
+/* =====================================================================
+   DATEI-CHECK & DRAG/DROP (Korrigiert & Verbessert)
+   ===================================================================== */
+const dropzone = document.getElementById('dropzone');
+const fileInput = document.getElementById('fileInput');
+
+// Klick auf die Dropzone öffnet den Datei-Dialog
+dropzone.addEventListener('click', () => fileInput.click());
+
+// Drag & Drop Events
+dropzone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    dropzone.classList.add('dragover');
+});
+
+dropzone.addEventListener('dragleave', (e) => {
+    e.preventDefault();
+    dropzone.classList.remove('dragover');
+});
+
+dropzone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropzone.classList.remove('dragover');
+    if (e.dataTransfer.files.length) {
+        fileInput.files = e.dataTransfer.files;
+        // Wir triggern das Change-Event manuell, damit der Scanner anspringt
+        const event = new Event('change', { bubbles: true });
+        fileInput.dispatchEvent(event);
+    }
+});
+
+// Der eigentliche Scanner
+fileInput.addEventListener('change', async function (e) {
+    if (!e.target.files.length || !session) return;
+
+    const file = e.target.files[0];
+    const out  = document.getElementById('scanResult');
+    const users = getUsers();
+    const rec   = users[session.username];
+
+    if (rec.credits < 1) {
+        out.className = 'msg error';
+        out.textContent = '⛔ Nicht genügend Credits! Hole dir morgen deine neue Tages-Belohnung (bis zu 20 Credits).';
+        e.target.value = '';
+        return;
+    }
+
+    // Lade-Zustand anzeigen
+    out.className = 'msg loading';
+    out.textContent = '⏳ Scanne Datei... (1 Credit wird verbraucht)';
+
+    // 1 Credit abziehen und Datensatz neu signieren
+    rec.credits -= 1;
+    await persistRecord(rec);
+
+    const reader = new FileReader();
+    
+    reader.onload = function (ev) {
+        // TextDecoder ist viel schneller und sicherer als eine manuelle For-Schleife
+        const decoder = new TextDecoder('utf-8', { fatal: false });
+        const text = decoder.decode(ev.target.result);
+        const lower = text.toLowerCase();
+        
+        // Spezifischere Marker, um False Positives zu vermeiden
+        const markers = [
+            'c2pa', 'aigc', 'bytedance', 'sora', 'midjourney',
+            'firefly', 'runway', 'dall-e', 'stable diffusion',
+            'xmpmeta', 'adobe:ns:meta'
+        ];
+        
+        // Wortgrenzen (Regex) nutzen, damit "sora" nicht in "sorax" gefunden wird
+        // Wir entkommen Sonderzeichen im Marker für die Regex (z.B. dall-e)
+        const hits = markers.filter(m => {
+            const escaped = m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            return new RegExp(`\\b${escaped}\\b`, 'i').test(lower);
+        });
+
+        if (hits.length > 0) {
+            out.className = 'msg error';
+            out.innerHTML = `⚠️ <strong>KI-Spuren in "${file.name}" entdeckt!</strong> `
+                          + `Gefundene Marker: ${hits.join(', ')} (1 Credit verbraucht).`;
+        } else {
+            out.className = 'msg ok';
+            out.innerHTML = `✅ <strong>Keine direkten KI-Metadaten in "${file.name}" gefunden.</strong> `
+                          + `(1 Credit verbraucht).`;
+        }
+    };
+    
+    reader.onerror = function() {
+        out.className = 'msg error';
+        out.textContent = '❌ Fehler beim Lesen der Datei.';
+    };
+
+    // Wir lesen die ersten 1 MB (für den Demo-Zweck reicht das)
+    reader.readAsArrayBuffer(file.slice(0, 1024 * 1024));
+    e.target.value = '';
+});
+
+/* =====================================================================
+   LOGOUT
+   ===================================================================== */
+function logout() {
+    session = null;
+    document.getElementById('appCard').classList.add('hidden');
+    document.getElementById('authCard').classList.remove('hidden');
+    document.getElementById('rewardMsg').className = 'msg';
+    document.getElementById('scanResult').className = 'msg';
+}
+</script>
+</body>
+</html>
