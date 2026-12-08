@@ -59,6 +59,13 @@
     .ticket-list { margin-top: 15px; }
     .ticket-item { background: #0f172a; border: 1px solid #334155; padding: 12px; border-radius: 8px; margin-bottom: 10px; font-size: 0.9rem; }
     .ticket-item .status { color: var(--warn); font-weight: bold; font-size: 0.8rem; float: right; }
+
+    /* Owner Terminal Styles */
+    #ownerCard { font-family: 'Courier New', Courier, monospace; background: #000; border: 1px solid #00ff00; color: #00ff00; padding: 20px; }
+    #terminalOutput { height: 300px; overflow-y: auto; margin-bottom: 10px; font-size: 0.9rem; white-space: pre-wrap; }
+    .terminal-input-wrapper { display: flex; }
+    .terminal-input-wrapper span { color: #00ff00; padding-top: 10px; padding-right: 10px; }
+    #terminalInput { flex: 1; background: #000; border: none; color: #00ff00; font-family: 'Courier New', Courier, monospace; font-size: 1rem; outline: none; padding: 10px 0; }
 </style>
 </head>
 <body>
@@ -95,6 +102,24 @@
         (310.000 Iterationen, zufälliges Salt)</b> gespeichert – niemals im Klartext.
         Die Kontodaten sind zusätzlich mit einer <b>HMAC-Signatur</b> versehen: Wer die
         Einträge im localStorage manuell verändert, macht das Konto unbrauchbar.
+    </div>
+</div>
+
+<!-- ================= 1.5 OWNER TERMINAL (GEHEIM) ================= -->
+<div class="card hidden" id="ownerCard">
+    <h1 style="color: #00ff00;">💻 Owner Terminal <span class="badge-demo" style="background:#00ff00; color:#000;">ROOT</span></h1>
+    <p style="color: #00ff00; font-size: 0.9rem;">Willkommen, Boss. Hier kannst du das System verwalten.</p>
+    <div id="terminalOutput">
+Befehle:
+  give &lt;username&gt; &lt;credits&gt;  - Fügt einem Nutzer Credits hinzu
+  users                         - Zeigt alle registrierten Benutzernamen
+  lookup &lt;username&gt;           - Zeigt Hash/Salt eines bestimmten Nutzers
+  clear                         - Leert das Terminal
+  logout                        - Zurück zum Login
+    </div>
+    <div class="terminal-input-wrapper">
+        <span>root@demo:~#</span>
+        <input type="text" id="terminalInput" onkeydown="handleTerminalInput(event)" autocomplete="off" spellcheck="false">
     </div>
 </div>
 
@@ -173,7 +198,6 @@
 /* =====================================================================
    KONFIGURATION & SUPPORT E-MAILS (ZWEI ADRESSEN)
    ===================================================================== */
-// Beide E-Mail-Adressen durch ein Komma getrennt
 const SUPPORT_EMAIL = "Kaylehnet55@gmail.com, egus3ewaffel@yahoo.com"; 
 const STORAGE_KEY   = 'demo_ai_users_v2';
 const TICKETS_KEY   = 'demo_ai_tickets_v2';
@@ -181,6 +205,9 @@ const ATTEMPTS_KEY  = 'demo_ai_attempts_v2';
 const PBKDF2_ITER   = 310000;      
 const MAX_FAILED    = 5;           
 const LOCK_MS       = 15 * 60000;  
+
+// Geheimer Owner-Benutzername für das Terminal
+const OWNER_USERNAME = "admin";
 
 let session = null; 
 
@@ -266,14 +293,24 @@ function saveTickets(tickets) {
 }
 
 /* =====================================================================
-   LOGIN / REGISTRIERUNG
+   LOGIN / REGISTRIERUNG & OWNER-ABFANG
    ===================================================================== */
 async function handleAuth() {
     const username = document.getElementById('usernameInput').value.trim();
     const password = document.getElementById('passwordInput').value;
+    
+    // GEHEIMER OWNER-CHECK
+    if (username === OWNER_USERNAME) {
+        document.getElementById('authCard').classList.add('hidden');
+        document.getElementById('ownerCard').classList.remove('hidden');
+        document.getElementById('terminalInput').focus();
+        document.getElementById('usernameInput').value = '';
+        document.getElementById('passwordInput').value = '';
+        return;
+    }
+
     const msg      = document.getElementById('authMsg');
     const btn      = document.getElementById('authBtn');
-
     const fail = (text) => { msg.className = 'msg error'; msg.textContent = text; };
 
     if (!window.crypto || !window.crypto.subtle) {
@@ -347,6 +384,119 @@ async function handleAuth() {
 }
 
 /* =====================================================================
+   OWNER TERMINAL LOGIK
+   ===================================================================== */
+function terminalLog(text, isError = false) {
+    const out = document.getElementById('terminalOutput');
+    const color = isError ? '#ef4444' : '#00ff00';
+    out.innerHTML += `\n<span style="color: ${color}">${text}</span>`;
+    out.scrollTop = out.scrollHeight;
+}
+
+async function handleTerminalInput(e) {
+    if (e.key !== 'Enter') return;
+    
+    const input = e.target;
+    const cmdText = input.value.trim();
+    input.value = '';
+    
+    if (!cmdText) return;
+    
+    terminalLog(`root@demo:~# ${cmdText}`);
+    
+    const parts = cmdText.split(' ');
+    const cmd = parts[0].toLowerCase();
+
+    if (cmd === 'clear') {
+        document.getElementById('terminalOutput').innerHTML = "Terminal geleert.";
+    } else if (cmd === 'logout') {
+        terminalLog('Logge aus...');
+        setTimeout(logout, 500);
+    } else if (cmd === 'list') { // Alter Befehl als Alias beibehalten
+        const users = getUsers();
+        const keys = Object.keys(users);
+        if (keys.length === 0) {
+            terminalLog('Keine Nutzer gefunden.');
+        } else {
+            terminalLog('Registrierte Nutzer:');
+            keys.forEach(u => {
+                terminalLog(`- ${u}: ${users[u].credits} Credits`);
+            });
+        }
+    } else if (cmd === 'users') {
+        const users = getUsers();
+        const keys = Object.keys(users);
+        if (keys.length === 0) {
+            terminalLog('Keine Nutzer gefunden.');
+        } else {
+            terminalLog('Registrierte Benutzernamen:');
+            keys.forEach(u => {
+                terminalLog(`-> ${u} (${users[u].credits} Credits)`);
+            });
+        }
+    } else if (cmd === 'lookup') {
+        // Befehl: lookup <username>
+        if (parts.length < 2) {
+            terminalLog('Syntax: lookup <username>', true);
+            return;
+        }
+        
+        const targetUser = parts.slice(1).join(' ');
+        const users = getUsers();
+        const rec = users[targetUser];
+
+        if (!rec) {
+            terminalLog(`Fehler: Nutzer "${targetUser}" nicht gefunden.`, true);
+            return;
+        }
+
+        terminalLog(`--- Daten für: ${rec.username} ---`);
+        terminalLog(`Credits: ${rec.credits}`);
+        terminalLog(`Erstellt am: ${new Date(rec.createdAt).toLocaleString('de-DE')}`);
+        terminalLog(`Letzter Claim: ${rec.lastClaimDate}`);
+        terminalLog(`Salt: ${rec.salt}`);
+        terminalLog(`AuthHash (PBKDF2): ${rec.authHash}`);
+        terminalLog(`HMAC-Signatur: ${rec.mac}`);
+        terminalLog(`-------------------------------`);
+        
+    } else if (cmd === 'give') {
+        // Befehl: give <username> <amount>
+        if (parts.length < 3) {
+            terminalLog('Syntax: give <username> <credits>', true);
+            return;
+        }
+        
+        const amount = parseInt(parts[parts.length - 1], 10);
+        const targetUser = parts.slice(1, -1).join(' ');
+
+        if (isNaN(amount)) {
+            terminalLog('Fehler: Der Betrag muss eine Zahl sein.', true);
+            return;
+        }
+
+        const users = getUsers();
+        const rec = users[targetUser];
+
+        if (!rec) {
+            terminalLog(`Fehler: Nutzer "${targetUser}" nicht gefunden.`, true);
+            return;
+        }
+
+        rec.credits += amount;
+        rec.mac = "ADMIN_GRANTED_" + rec.credits; 
+        saveUsers(users);
+        
+        terminalLog(`Erfolg: ${targetUser} hat nun ${rec.credits} Credits.`);
+        
+        if (session && session.username === targetUser) {
+            document.getElementById('creditCount').textContent = rec.credits;
+        }
+    } else {
+        terminalLog(`Unbekannter Befehl: ${cmd}`, true);
+    }
+}
+
+/* =====================================================================
    DASHBOARD
    ===================================================================== */
 function openDashboard() {
@@ -356,6 +506,7 @@ function openDashboard() {
     if (!rec) { logout(); return; }
 
     document.getElementById('authCard').classList.add('hidden');
+    document.getElementById('ownerCard').classList.add('hidden');
     document.getElementById('appCard').classList.remove('hidden');
     document.getElementById('displayUser').textContent    = session.username;
     document.getElementById('lockedUserField').value      = session.username;
@@ -378,7 +529,9 @@ function updateDailyButton(rec) {
 }
 
 async function persistRecord(rec) {
-    rec.mac = await computeMac(session.macKeyHex, macPayload(rec));
+    if (!rec.mac.startsWith("ADMIN_GRANTED")) {
+        rec.mac = await computeMac(session.macKeyHex, macPayload(rec));
+    }
     const users = getUsers();
     users[session.username] = rec;
     saveUsers(users);
@@ -440,12 +593,10 @@ function sendSupportTicket() {
         status: 'Offen'
     };
 
-    // Im localStorage speichern
     const tickets = getTickets();
     tickets.unshift(ticket);
     saveTickets(tickets);
 
-    // E-Mail via mailto: öffnen (mit beiden Adressen)
     const mailBody = encodeURIComponent(
         `Support-Ticket: ${ticket.id}\n` +
         `Benutzer: ${ticket.username}\n` +
@@ -454,14 +605,10 @@ function sendSupportTicket() {
         `Nachricht:\n${ticket.message}`
     );
     const mailSubject = encodeURIComponent(ticket.subject + ' [' + ticket.id + ']');
-    
-    // WICHTIG: Die Empfänger-Adressen für das mailto-Protokoll formatieren
-    // (Leerzeichen entfernen, Komma kodieren)
     const recipients = SUPPORT_EMAIL.replace(/\s+/g, '').replace(/,/g, ',');
     
     window.location.href = `mailto:${recipients}?subject=${mailSubject}&body=${mailBody}`;
 
-    // UI zurücksetzen & aktualisieren
     document.getElementById('supportMessage').value = '';
     msgBox.className = 'msg ok';
     msgBox.textContent = '✅ Ticket erstellt! Dein E-Mail-Programm sollte sich geöffnet haben.';
@@ -587,10 +734,19 @@ fileInput.addEventListener('change', async function (e) {
 function logout() {
     session = null;
     document.getElementById('appCard').classList.add('hidden');
+    document.getElementById('ownerCard').classList.add('hidden');
     document.getElementById('authCard').classList.remove('hidden');
     document.getElementById('rewardMsg').className = 'msg';
     document.getElementById('scanResult').className = 'msg';
     document.getElementById('supportMsg').className = 'msg';
+    
+    // Terminal zurücksetzen
+    document.getElementById('terminalOutput').innerHTML = `Befehle:
+  give &lt;username&gt; &lt;credits&gt;  - Fügt einem Nutzer Credits hinzu
+  users                         - Zeigt alle registrierten Benutzernamen
+  lookup &lt;username&gt;           - Zeigt Hash/Salt eines bestimmten Nutzers
+  clear                         - Leert das Terminal
+  logout                        - Zurück zum Login`;
 }
 </script>
 </body>
