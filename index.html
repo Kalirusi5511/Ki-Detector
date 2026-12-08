@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>AI Content Detector – Demo &amp; Credit System (v3)</title>
+<title>AI Content Detector – Demo &amp; Credit System</title>
 <style>
     :root {
         --bg:#0f172a; --card:#1e293b; --input:#0f172a; --primary:#38bdf8;
@@ -11,18 +11,21 @@
         --text:#f8fafc; --muted:#94a3b8;
     }
     body { font-family: system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text);
-           max-width:720px; margin:30px auto; padding:20px; }
+           max-width:760px; margin:30px auto; padding:20px; }
     .card { background:var(--card); border-radius:14px; padding:25px;
             box-shadow:0 8px 30px rgba(0,0,0,.4); margin-bottom:20px; }
     h1, h2 { margin-top:0; color:var(--primary); }
+    h3 { margin-top:0; color:var(--text); font-size:1.1rem; }
     .badge-demo { background:#6366f1; color:#fff; padding:3px 8px; border-radius:6px;
                   font-size:.75rem; vertical-align:middle; margin-left:8px; }
     .form-group { margin-bottom:15px; }
     label { display:block; font-size:.9rem; margin-bottom:6px; color:var(--muted); }
-    input[type="text"], input[type="password"] {
+    input[type="text"], input[type="password"], input[type="email"], textarea {
         width:100%; box-sizing:border-box; padding:12px; border-radius:8px;
         border:1px solid #334155; background:var(--input); color:#fff; font-size:1rem;
+        font-family: inherit;
     }
+    textarea { resize: vertical; min-height: 80px; }
     input:disabled { opacity:.6; cursor:not-allowed; background:#162033; }
     button { background:var(--primary); color:#0f172a; border:none; padding:12px 18px;
              border-radius:8px; font-weight:bold; cursor:pointer; font-size:.95rem; transition:.2s; }
@@ -30,6 +33,7 @@
     button:disabled { opacity:.45; cursor:not-allowed; }
     button.reward { background:var(--success); color:#052e16; }
     button.danger { background:var(--danger); color:#fff; }
+    button.support { background:var(--warn); color:#0f172a; }
     .top-bar { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;
                background:#0f172a; padding:14px 18px; border-radius:10px; margin-bottom:20px; }
     .credits-pill { background:#1e293b; border:1px solid var(--primary); padding:6px 14px;
@@ -49,6 +53,12 @@
     .note { background:rgba(56,189,248,.08); border:1px solid #334155; border-left:3px solid var(--primary);
             padding:10px 14px; border-radius:8px; font-size:.82rem; color:var(--muted); margin-top:18px; }
     .note b { color:var(--text); }
+    
+    /* Support Ticket Styles */
+    .ticket-box { background: rgba(255,255,255,0.03); border: 1px solid #334155; border-radius: 10px; padding: 20px; margin-top: 20px; }
+    .ticket-list { margin-top: 15px; }
+    .ticket-item { background: #0f172a; border: 1px solid #334155; padding: 12px; border-radius: 8px; margin-bottom: 10px; font-size: 0.9rem; }
+    .ticket-item .status { color: var(--warn); font-weight: bold; font-size: 0.8rem; float: right; }
 </style>
 </head>
 <body>
@@ -119,6 +129,33 @@
 
     <div id="scanResult" class="msg"></div>
 
+    <!-- SUPPORT TICKET BEREICH -->
+    <div class="ticket-box">
+        <h3>🛠️ Support &amp; Hilfe</h3>
+        <p style="color:var(--muted); font-size:.9rem; margin-top:0;">
+            Du hast ein Problem mit deiner täglichen Belohnung oder deinen Credits? 
+            Sende uns eine Nachricht. Wir antworten per E-Mail.
+        </p>
+        <div class="form-group">
+            <label>Deine E-Mail-Adresse (für Rückfragen)</label>
+            <input type="email" id="supportEmail" placeholder="deine@email.de">
+        </div>
+        <div class="form-group">
+            <label>Betreff</label>
+            <input type="text" id="supportSubject" value="Support-Anfrage: Tägliche Belohnung" readonly>
+        </div>
+        <div class="form-group">
+            <label>Nachricht</label>
+            <textarea id="supportMessage" placeholder="Beschreibe dein Problem so genau wie möglich..."></textarea>
+        </div>
+        <button class="support" onclick="sendSupportTicket()">📨 Ticket absenden</button>
+        <div id="supportMsg" class="msg"></div>
+        
+        <div class="ticket-list" id="ticketList">
+            <!-- Tickets werden hier eingefügt -->
+        </div>
+    </div>
+
     <!-- UNVERÄNDERLICHE KONTOEINSTELLUNGEN -->
     <div class="locked-box">
         🔒 <strong>Konto-Schutz aktiv:</strong> Benutzername, Passwort und Kontotyp sind
@@ -134,9 +171,12 @@
 
 <script>
 /* =====================================================================
-   KONFIGURATION
+   KONFIGURATION & SUPPORT E-MAILS (ZWEI ADRESSEN)
    ===================================================================== */
+// Beide E-Mail-Adressen durch ein Komma getrennt
+const SUPPORT_EMAIL = "Kaylehnet55@gmail.com, egus3ewaffel@yahoo.com"; 
 const STORAGE_KEY   = 'demo_ai_users_v2';
+const TICKETS_KEY   = 'demo_ai_tickets_v2';
 const ATTEMPTS_KEY  = 'demo_ai_attempts_v2';
 const PBKDF2_ITER   = 310000;      
 const MAX_FAILED    = 5;           
@@ -216,6 +256,13 @@ function getAttempts() {
 }
 function saveAttempts(a) {
     localStorage.setItem(ATTEMPTS_KEY, JSON.stringify(a));
+}
+function getTickets() {
+    try { return JSON.parse(localStorage.getItem(TICKETS_KEY) || '[]'); }
+    catch { return []; }
+}
+function saveTickets(tickets) {
+    localStorage.setItem(TICKETS_KEY, JSON.stringify(tickets));
 }
 
 /* =====================================================================
@@ -315,6 +362,7 @@ function openDashboard() {
     document.getElementById('creditCount').textContent    = rec.credits;
 
     updateDailyButton(rec);
+    renderTickets();
 }
 
 function updateDailyButton(rec) {
@@ -361,15 +409,99 @@ async function claimDailyReward() {
 }
 
 /* =====================================================================
-   DATEI-CHECK & DRAG/DROP (Korrigiert & Verbessert)
+   SUPPORT TICKET SYSTEM (ZWEI E-MAILS)
+   ===================================================================== */
+function sendSupportTicket() {
+    if (!session) return;
+
+    const email   = document.getElementById('supportEmail').value.trim();
+    const subject = document.getElementById('supportSubject').value.trim();
+    const message = document.getElementById('supportMessage').value.trim();
+    const msgBox  = document.getElementById('supportMsg');
+
+    if (!email || !email.includes('@')) {
+        msgBox.className = 'msg error';
+        msgBox.textContent = '❌ Bitte gib eine gültige E-Mail-Adresse an.';
+        return;
+    }
+    if (message.length < 10) {
+        msgBox.className = 'msg error';
+        msgBox.textContent = '❌ Bitte beschreibe dein Problem (mind. 10 Zeichen).';
+        return;
+    }
+
+    const ticket = {
+        id: 'T-' + Date.now(),
+        username: session.username,
+        email: email,
+        subject: subject,
+        message: message,
+        date: new Date().toLocaleString('de-DE'),
+        status: 'Offen'
+    };
+
+    // Im localStorage speichern
+    const tickets = getTickets();
+    tickets.unshift(ticket);
+    saveTickets(tickets);
+
+    // E-Mail via mailto: öffnen (mit beiden Adressen)
+    const mailBody = encodeURIComponent(
+        `Support-Ticket: ${ticket.id}\n` +
+        `Benutzer: ${ticket.username}\n` +
+        `E-Mail: ${ticket.email}\n` +
+        `Datum: ${ticket.date}\n\n` +
+        `Nachricht:\n${ticket.message}`
+    );
+    const mailSubject = encodeURIComponent(ticket.subject + ' [' + ticket.id + ']');
+    
+    // WICHTIG: Die Empfänger-Adressen für das mailto-Protokoll formatieren
+    // (Leerzeichen entfernen, Komma kodieren)
+    const recipients = SUPPORT_EMAIL.replace(/\s+/g, '').replace(/,/g, ',');
+    
+    window.location.href = `mailto:${recipients}?subject=${mailSubject}&body=${mailBody}`;
+
+    // UI zurücksetzen & aktualisieren
+    document.getElementById('supportMessage').value = '';
+    msgBox.className = 'msg ok';
+    msgBox.textContent = '✅ Ticket erstellt! Dein E-Mail-Programm sollte sich geöffnet haben.';
+    
+    renderTickets();
+}
+
+function renderTickets() {
+    const list = document.getElementById('ticketList');
+    if (!list || !session) return;
+
+    const tickets = getTickets().filter(t => t.username === session.username);
+    
+    if (tickets.length === 0) {
+        list.innerHTML = '<p style="color:var(--muted); font-size:0.85rem;">Noch keine Support-Tickets vorhanden.</p>';
+        return;
+    }
+
+    list.innerHTML = '<h4 style="margin-bottom:10px; color:var(--muted);">Deine Tickets:</h4>';
+    tickets.forEach(t => {
+        const div = document.createElement('div');
+        div.className = 'ticket-item';
+        div.innerHTML = `
+            <span class="status">${t.status}</span>
+            <strong>${t.subject}</strong> <small style="color:var(--muted);">(${t.id})</small><br>
+            <small style="color:var(--muted);">${t.date}</small><br>
+            <div style="margin-top:6px;">${t.message}</div>
+        `;
+        list.appendChild(div);
+    });
+}
+
+/* =====================================================================
+   DATEI-CHECK & DRAG/DROP
    ===================================================================== */
 const dropzone = document.getElementById('dropzone');
 const fileInput = document.getElementById('fileInput');
 
-// Klick auf die Dropzone öffnet den Datei-Dialog
 dropzone.addEventListener('click', () => fileInput.click());
 
-// Drag & Drop Events
 dropzone.addEventListener('dragover', (e) => {
     e.preventDefault();
     dropzone.classList.add('dragover');
@@ -385,13 +517,11 @@ dropzone.addEventListener('drop', (e) => {
     dropzone.classList.remove('dragover');
     if (e.dataTransfer.files.length) {
         fileInput.files = e.dataTransfer.files;
-        // Wir triggern das Change-Event manuell, damit der Scanner anspringt
         const event = new Event('change', { bubbles: true });
         fileInput.dispatchEvent(event);
     }
 });
 
-// Der eigentliche Scanner
 fileInput.addEventListener('change', async function (e) {
     if (!e.target.files.length || !session) return;
 
@@ -407,31 +537,25 @@ fileInput.addEventListener('change', async function (e) {
         return;
     }
 
-    // Lade-Zustand anzeigen
     out.className = 'msg loading';
     out.textContent = '⏳ Scanne Datei... (1 Credit wird verbraucht)';
 
-    // 1 Credit abziehen und Datensatz neu signieren
     rec.credits -= 1;
     await persistRecord(rec);
 
     const reader = new FileReader();
     
     reader.onload = function (ev) {
-        // TextDecoder ist viel schneller und sicherer als eine manuelle For-Schleife
         const decoder = new TextDecoder('utf-8', { fatal: false });
         const text = decoder.decode(ev.target.result);
         const lower = text.toLowerCase();
         
-        // Spezifischere Marker, um False Positives zu vermeiden
         const markers = [
             'c2pa', 'aigc', 'bytedance', 'sora', 'midjourney',
             'firefly', 'runway', 'dall-e', 'stable diffusion',
             'xmpmeta', 'adobe:ns:meta'
         ];
         
-        // Wortgrenzen (Regex) nutzen, damit "sora" nicht in "sorax" gefunden wird
-        // Wir entkommen Sonderzeichen im Marker für die Regex (z.B. dall-e)
         const hits = markers.filter(m => {
             const escaped = m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
             return new RegExp(`\\b${escaped}\\b`, 'i').test(lower);
@@ -453,7 +577,6 @@ fileInput.addEventListener('change', async function (e) {
         out.textContent = '❌ Fehler beim Lesen der Datei.';
     };
 
-    // Wir lesen die ersten 1 MB (für den Demo-Zweck reicht das)
     reader.readAsArrayBuffer(file.slice(0, 1024 * 1024));
     e.target.value = '';
 });
@@ -467,6 +590,7 @@ function logout() {
     document.getElementById('authCard').classList.remove('hidden');
     document.getElementById('rewardMsg').className = 'msg';
     document.getElementById('scanResult').className = 'msg';
+    document.getElementById('supportMsg').className = 'msg';
 }
 </script>
 </body>
